@@ -1,5 +1,6 @@
 ﻿:root{color-scheme:light;--ink:#30291f;--muted:#746955;--red:#8d3528;--gold:#c49a49;--wood:#4b3424;--paper:#f4eddb;--line:#c9b89b}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html{scroll-behavior:smooth}
 body{margin:0;background:#342b23;color:var(--ink);font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif}
 button,input,select{font:inherit}

@@ -1,209 +1,166 @@
-const form = document.querySelector('#task-form');
-const nameInput = document.querySelector('#task-title');
-const nameError = document.querySelector('#name-error');
-const neighborhoodInput = document.querySelector('#match-neighborhood');
-const neighborhoodError = document.querySelector('#neighborhood-error');
-const list = document.querySelector('#task-list');
-const emptyState = document.querySelector('#empty-state');
-const count = document.querySelector('#task-count');
+﻿const accountForm = document.querySelector('#account-form');
+const matchForm = document.querySelector('#task-form');
+const playerArea = document.querySelector('#player-area');
+const matchError = document.querySelector('#match-error');
+const matchStatus = document.querySelector('#match-status');
+const matchedOpponent = document.querySelector('#matched-opponent');
+const opponentLabel = document.querySelector('#opponent-label');
 const resultDialog = document.querySelector('#result-dialog');
-const resultForm = document.querySelector('#result-form');
-const resultPlayer = document.querySelector('#result-player');
 const resultError = document.querySelector('#result-error');
-const recordPlayer = document.querySelector('#record-player');
-const recordSummary = document.querySelector('#record-summary');
-const recordHistory = document.querySelector('#record-history');
-const applicants = [];
-const records = [];
-let nextId = 1;
-let reportingId = null;
+const resultButton = document.querySelector('#open-result');
+const cancelButton = document.querySelector('#cancel');
+const summary = document.querySelector('#record-summary');
+const historyList = document.querySelector('#record-history');
+let current = { user: null };
+let pending = false;
+let revision = 0;
+let resultMatchId = null;
 
-// 같은 동네 이름을 입력한 참가자를 가상 대결에 연결합니다.
-function findMatches() {
-  for (const person of applicants) {
-    if (person.partnerId || person.done) continue;
-    const partner = applicants.find((other) =>
-      other.id !== person.id && !other.partnerId && !other.done &&
-      other.neighborhood === person.neighborhood
-    );
-    if (partner) {
-      person.partnerId = partner.id;
-      partner.partnerId = person.id;
-    }
+async function request(path, data) {
+  const options = data === undefined ? {} : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  };
+  let response;
+  try {
+    response = await fetch('/api/' + path, options);
+  } catch {
+    throw new Error('서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.');
+  }
+  if (!response.headers.get('Content-Type')?.includes('application/json')) {
+    throw new Error('맞짱 서버 주소(http://127.0.0.1:8765)에서 다시 열어 주세요.');
+  }
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error);
+  return body;
+}
+
+function showError(element, message = '') {
+  element.hidden = !message;
+  if (element.textContent !== message) element.textContent = message;
+}
+
+function updateText(element, value) {
+  if (element.textContent !== value) element.textContent = value;
+}
+
+// 상대의 신청과 결과는 주기적으로 서버에서 확인합니다.
+async function refresh() {
+  if (pending) return;
+  const started = revision;
+  try {
+    const latest = await request('state');
+    if (started === revision) render(latest);
+  } catch (error) {
+    if (started === revision) showError(matchError, error.message);
   }
 }
 
-// 신청자와 매칭 상태를 화면에 다시 그립니다.
-function render() {
-  list.replaceChildren();
-  count.textContent = `${applicants.length}명`;
-  emptyState.hidden = applicants.length > 0;
-  for (const person of applicants) {
-    const partner = applicants.find((other) => other.id === person.partnerId);
+async function change(path, data = {}, errorBox = matchError) {
+  if (pending) return false;
+  pending = true;
+  revision++;
+  showError(errorBox);
+  try {
+    render(await request(path, data));
+    return true;
+  } catch (error) {
+    showError(errorBox, error.message);
+    return false;
+  } finally {
+    pending = false;
+  }
+}
+
+function render(next) {
+  const previous = current;
+  current = next;
+  accountForm.hidden = Boolean(next.user);
+  playerArea.hidden = !next.user;
+  if (resultDialog.open && resultMatchId !== next.match?.id) resultDialog.close();
+  if (next.user) {
+    updateText(document.querySelector('#greeting'), next.user + ' · 가상 대결');
+    const match = next.match;
+    // 매칭 중인 상대의 별명 바로 뒤에만 번호를 표시합니다.
+    matchedOpponent.hidden = !match;
+    const opponentText = match ? match.opponent + ' (' + (match.opponentPhone || '번호 미등록') + ')' : '';
+    updateText(opponentLabel, opponentText);
+    matchForm.hidden = Boolean(match || next.waiting);
+    cancelButton.hidden = !next.waiting;
+    resultButton.hidden = !match;
+    resultButton.textContent = match?.result ? '결과 수정' : '결과 입력';
+    let status = '동네 이름을 입력해 매칭을 신청하세요.';
+    if (next.waiting) status = next.waiting + ' · 상대를 찾는 중입니다.';
+    if (match) {
+      status = '매칭되었습니다. ';
+      if (match.result && match.opponentSubmitted) status += '두 결과가 같아 확인이 필요합니다.';
+      else if (match.result) status += '상대의 결과를 기다리는 중입니다.';
+      else status += '대결이 끝나면 결과를 입력해 주세요.';
+    }
+    updateText(matchStatus, status);
+  }
+  if (previous.user !== next.user || JSON.stringify(previous.history) !== JSON.stringify(next.history)) {
+    renderHistory(next);
+  }
+}
+
+function renderHistory(state) {
+  historyList.replaceChildren();
+  if (!state.user) {
+    summary.textContent = '로그인하면 내 전적을 볼 수 있습니다.';
+    return;
+  }
+  const total = state.history.length;
+  const wins = state.history.filter(entry => entry.won).length;
+  const rate = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 1 });
+  summary.textContent = total
+    ? total + '전 ' + wins + '승 ' + (total - wins) + '패 · 승률 ' + rate.format(wins / total)
+    : '아직 확정된 대결이 없습니다.';
+  for (const entry of state.history) {
     const item = document.createElement('li');
-    item.className = `task-item${person.done ? ' done' : ''}`;
-
-    const details = document.createElement('span');
-    details.className = 'task-title';
-    const name = document.createElement('strong');
-    name.textContent = person.name;
-    const status = document.createElement('small');
-    status.className = 'match-status';
-    if (person.done) {
-      status.textContent = person.outcome === 'win' ? '결과 확정 · 승리' : '결과 확정 · 패배';
-    } else if (partner) {
-      const progress = person.outcome ? '상대의 결과를 기다리는 중' : '결과 입력 가능';
-      status.textContent = `${partner.name}님과 매칭됨 · ${progress}`;
-    } else {
-      status.textContent = `${person.neighborhood} · 상대 기다리는 중`;
-    }
-    details.append(name, status);
-    item.append(details);
-
-    if (partner && !person.done) {
-      const resultButton = document.createElement('button');
-      resultButton.type = 'button';
-      resultButton.className = 'result-button';
-      resultButton.dataset.action = 'result';
-      resultButton.dataset.id = person.id;
-      resultButton.textContent = person.outcome ? '결과 수정' : '결과 입력';
-      resultButton.setAttribute('aria-label', `${person.name} ${resultButton.textContent}`);
-      item.append(resultButton);
-    }
-
-    const deleteButton = document.createElement('button');
-    deleteButton.type = 'button';
-    deleteButton.className = 'delete-button';
-    deleteButton.textContent = '삭제';
-    deleteButton.dataset.action = 'delete';
-    deleteButton.dataset.id = person.id;
-    deleteButton.setAttribute('aria-label', `${person.name} 신청 삭제`);
-    item.append(deleteButton);
-    list.append(item);
+    item.textContent = (entry.won ? '승리' : '패배') + ' · ' + entry.opponent + '님 · ' + entry.neighborhood;
+    historyList.append(item);
   }
 }
 
-// 신청을 추가하면 바로 매칭을 확인합니다.
-form.addEventListener('submit', (event) => {
+accountForm.addEventListener('submit', async event => {
   event.preventDefault();
-  const name = nameInput.value.trim();
-  const alreadyWaiting = applicants.some((person) => person.name === name && !person.done);
-  if (!name || alreadyWaiting) {
-    nameError.textContent = name ? '이 별명으로 진행 중인 신청이 있소.' : '별명을 입력해 주세요.';
-    nameError.hidden = false;
-    nameInput.setAttribute('aria-invalid', 'true');
-    nameInput.focus();
-    return;
+  const password = document.querySelector('#password');
+  const virtualPhone = document.querySelector('#virtual-phone');
+  const action = event.submitter?.value || 'login';
+  const data = {
+    nickname: document.querySelector('#nickname').value,
+    password: password.value
+  };
+  if (action === 'signup' || virtualPhone.value.trim()) {
+    data.virtualPhone = virtualPhone.value.trim();
   }
-  nameError.hidden = true;
-  nameInput.removeAttribute('aria-invalid');
-  const neighborhood = neighborhoodInput.value.normalize('NFC').trim().replace(/\s+/g, ' ');
-  if (!neighborhood) {
-    neighborhoodError.hidden = false;
-    neighborhoodInput.setAttribute('aria-invalid', 'true');
-    neighborhoodInput.focus();
-    return;
+  if (await change(action, data)) {
+    password.value = '';
+    virtualPhone.value = '';
   }
-  neighborhoodError.hidden = true;
-  neighborhoodInput.removeAttribute('aria-invalid');
-  applicants.push({
-    id: nextId++, name, neighborhood, partnerId: null, outcome: null, done: false
-  });
-  nameInput.value = '';
-  nameInput.focus();
-  findMatches();
-  render();
 });
-
-// 별명을 다시 입력하면 오류 안내를 지웁니다.
-nameInput.addEventListener('input', () => {
-  nameError.hidden = true;
-  nameInput.removeAttribute('aria-invalid');
-});
-
-neighborhoodInput.addEventListener('input', () => {
-  neighborhoodError.hidden = true;
-  neighborhoodInput.removeAttribute('aria-invalid');
-});
-
-// 결과 입력 화면을 열거나 선택한 신청을 삭제합니다.
-list.addEventListener('click', (event) => {
-  const button = event.target.closest('button[data-action]');
-  if (!button) return;
-  const person = applicants.find((entry) => entry.id === Number(button.dataset.id));
-  if (!person) return;
-  const partner = applicants.find((entry) => entry.id === person.partnerId);
-  if (button.dataset.action === 'result' && partner && !person.done) {
-    reportingId = person.id;
-    resultPlayer.textContent = `${person.name}님, ${partner.name}님과의 가상 대결 결과를 선택하시오.`;
-    resultError.hidden = true;
-    resultDialog.showModal();
-    return;
-  }
-  if (button.dataset.action !== 'delete') return;
-  if (partner) {
-    partner.partnerId = null;
-    if (!partner.done) partner.outcome = null;
-  }
-  applicants.splice(applicants.indexOf(person), 1);
-  findMatches();
-  render();
-});
-
-// 한 명은 승리, 다른 한 명은 패배를 제출하면 전적에 한 번 기록합니다.
-resultForm.addEventListener('submit', (event) => {
+matchForm.addEventListener('submit', event => {
   event.preventDefault();
-  const outcome = event.submitter?.value;
-  const person = applicants.find((entry) => entry.id === reportingId);
-  const partner = applicants.find((entry) => entry.id === person?.partnerId);
-  if (!person || !partner || person.done || !['win', 'loss'].includes(outcome)) return;
-
-  if (partner.outcome === outcome) {
-    resultError.textContent = '두 참가자가 같은 결과를 선택했소. 결과를 다시 확인해 주시오.';
-    resultError.hidden = false;
-    return;
-  }
-
-  person.outcome = outcome;
-  if (partner.outcome) {
-    person.done = true;
-    partner.done = true;
-    records.push({
-      winner: outcome === 'win' ? person.name : partner.name,
-      loser: outcome === 'loss' ? person.name : partner.name,
-      neighborhood: person.neighborhood
-    });
-    renderRecords(person.name);
-  }
-  resultDialog.close();
-  render();
-  const nextButton = [...list.querySelectorAll('.result-button')].find((button) =>
-    Number(button.dataset.id) === (person.outcome && !person.done ? partner.id : person.id)
-  );
-  if (nextButton) nextButton.focus();
-  else recordPlayer.focus();
+  change('queue', { neighborhood: document.querySelector('#match-neighborhood').value });
 });
+cancelButton.addEventListener('click', () => change('cancel'));
+document.querySelector('#logout').addEventListener('click', () => change('logout'));
 
+resultButton.addEventListener('click', () => {
+  if (!current.match) return;
+  resultMatchId = current.match.id;
+  document.querySelector('#result-player').textContent = current.match.opponent + '님과의 대결 결과를 선택하세요.';
+  showError(resultError);
+  resultDialog.showModal();
+});
+document.querySelector('#result-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const ok = await change('result', { id: resultMatchId, result: event.submitter?.value }, resultError);
+  if (ok && resultDialog.open) resultDialog.close();
+});
 document.querySelector('#result-close').addEventListener('click', () => resultDialog.close());
-recordPlayer.addEventListener('change', () => renderRecords(recordPlayer.value));
 
-// 별명별로 승패 합계와 최근 대결 기록을 보여 줍니다.
-function renderRecords(name) {
-  const names = new Set(records.flatMap(({ winner, loser }) => [winner, loser]));
-  recordPlayer.replaceChildren(...[...names].map((player) => new Option(player, player)));
-  recordPlayer.value = name;
-  recordPlayer.hidden = false;
-  recordPlayer.labels[0].hidden = false;
-
-  const history = records.filter(({ winner, loser }) => winner === name || loser === name);
-  const wins = history.filter(({ winner }) => winner === name).length;
-  const rate = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 1 })
-    .format(wins / history.length);
-  recordSummary.textContent = `${history.length}전 ${wins}승 ${history.length - wins}패 · 승률 ${rate}`;
-  recordHistory.replaceChildren(...history.reverse().map(({ winner, loser, neighborhood }) => {
-    const item = document.createElement('li');
-    const won = winner === name;
-    item.textContent = `${won ? '승리' : '패배'} · ${won ? loser : winner}님 · ${neighborhood}`;
-    return item;
-  }));
-}
+refresh();
+setInterval(refresh, 1500);

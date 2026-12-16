@@ -1,0 +1,6 @@
+.env
+.env.*
+.vercel/
+*.sqlite3*
+__pycache__/
+*.py[cod]
