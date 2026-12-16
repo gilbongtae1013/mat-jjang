@@ -11,7 +11,7 @@
   <div class="app-shell" id="top">
     <header class="top-bar">
       <a class="seal" href="#top" aria-label="맞짱 처음으로">맞짱</a>
-      <div class="top-title"><span>승부의 장</span><strong>가상 대결</strong></div>
+      <div class="top-title"><span>승부의 장</span><strong>대결</strong></div>
       <a class="top-link" href="#mypage">나의 기록 <span aria-hidden="true">›</span></a>
     </header>
 
@@ -23,7 +23,7 @@
           <li><span>둘</span><strong>매칭 신청</strong></li>
           <li><span>셋</span><strong>결과 입력</strong></li>
         </ol>
-        <p class="side-note">같은 동네 이름으로 신청한 두 계정이 온라인 가상 대결에 연결됩니다.</p>
+        <p class="side-note">같은 동네 이름으로 신청한 두 계정이 온라인 대결에 연결됩니다.</p>
       </aside>
 
       <section class="arena" id="match" aria-labelledby="match-title">
@@ -40,15 +40,15 @@
             <input id="nickname" autocomplete="username" required minlength="2" maxlength="24">
             <label for="password">비밀번호</label>
             <input id="password" type="password" autocomplete="current-password" required minlength="10" maxlength="128">
-            <label for="virtual-phone">가상 전화번호</label>
+            <label for="virtual-phone">전화번호</label>
             <input id="virtual-phone" type="text" inputmode="numeric" autocomplete="off" maxlength="8"
-                   placeholder="가상 번호 000 뒤 숫자 8자리">
+                   placeholder="번호 000 뒤 숫자 8자리">
             <button type="submit" value="login">로그인</button>
             <button type="submit" value="signup">회원가입</button>
           </form>
           <p id="match-error" class="form-error" role="alert" hidden></p>
           <div id="player-area" hidden>
-          <div class="board-title"><h2 id="greeting">가상 대결 신청</h2></div>
+          <div class="board-title"><h2 id="greeting">대결 신청</h2></div>
           <button type="button" id="logout" class="delete-button">로그아웃</button>
           <form id="task-form" class="match-form">
             <label for="match-neighborhood">동네 이름</label>

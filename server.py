@@ -54,7 +54,7 @@ def password_hash(password, salt):
 
 def format_virtual_phone(digits):
     if not isinstance(digits, str) or len(digits) != 8 or not digits.isascii() or not digits.isdecimal():
-        raise ApiError("가상 전화번호의 000 뒤 숫자 8자리를 입력해 주세요.")
+        raise ApiError("전화번호의 010 뒤 숫자 8자리를 입력해 주세요.")
     return f"000-{digits[:4]}-{digits[4:]}"
 
 

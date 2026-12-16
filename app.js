@@ -80,7 +80,7 @@ function render(next) {
   playerArea.hidden = !next.user;
   if (resultDialog.open && resultMatchId !== next.match?.id) resultDialog.close();
   if (next.user) {
-    updateText(document.querySelector('#greeting'), next.user + ' · 가상 대결');
+    updateText(document.querySelector('#greeting'), next.user + ' · 대결');
     const match = next.match;
     // 매칭 중인 상대의 별명 바로 뒤에만 번호를 표시합니다.
     matchedOpponent.hidden = !match;
