@@ -11,7 +11,7 @@
   <div class="app-shell" id="top">
     <header class="top-bar">
       <a class="seal" href="#top" aria-label="맞짱 처음으로">맞짱</a>
-      <div class="top-title"><span>승부의 장</span><strong>가까운 상대를 찾다</strong></div>
+      <div class="top-title"><span>승부의 장</span><strong>대결</strong></div>
       <a class="top-link" href="#mypage">나의 기록 <span aria-hidden="true">›</span></a>
     </header>
 
@@ -19,11 +19,11 @@
       <aside class="side-panel" aria-label="매칭 안내">
         <div class="side-heading"><span class="tiny-label">대전 안내</span><h2>승부 절차</h2></div>
         <ol class="steps">
-          <li><span>하나</span><strong>별명과 지역 입력</strong></li>
+          <li><span>하나</span><strong>별명과 동네 입력</strong></li>
           <li><span>둘</span><strong>매칭 신청</strong></li>
-          <li><span>셋</span><strong>상대 확인</strong></li>
+          <li><span>셋</span><strong>결과 입력</strong></li>
         </ol>
-        <p class="side-note">같은 지역에서 신청한 두 사람이 연결됩니다.</p>
+        <p class="side-note">이 화면에서 같은 동네 이름을 입력한 두 참가자가 가상 대결에 연결됩니다.</p>
       </aside>
 
       <section class="arena" id="match" aria-labelledby="match-title">
@@ -35,12 +35,14 @@
           <span class="heading-rule" aria-hidden="true"></span>
         </div>
         <div class="match-board">
-          <div class="board-title"><span class="tiny-label">대전 신청</span><h2>승부를 신청하시오</h2><p>별명과 사는 지역을 적으면 같은 지역의 상대와 연결됩니다.</p></div>
+          <div class="board-title"><h2>대결 신청</h2><p>대결에서 사용할 별명과 동네 이름을 입력해 주세요.</p></div>
           <form id="task-form" class="match-form">
             <label for="task-title">별명</label>
             <input id="task-title" type="text" placeholder="별명을 적어 주세요" autocomplete="off">
-            <label for="match-region">사는 지역</label>
-            <select id="match-region"><option value="서울">서울</option><option value="경기">경기</option><option value="인천">인천</option><option value="부산">부산</option><option value="대구">대구</option><option value="대전">대전</option><option value="광주">광주</option><option value="울산">울산</option><option value="세종">세종</option><option value="강원">강원</option><option value="충북">충북</option><option value="충남">충남</option><option value="전북">전북</option><option value="전남">전남</option><option value="경북">경북</option><option value="경남">경남</option><option value="제주">제주</option></select>
+            <p id="name-error" class="form-error" role="alert" hidden>별명을 입력해 주세요.</p>
+            <label for="match-neighborhood">동네 이름</label>
+            <input id="match-neighborhood" type="text" placeholder="예: 서울 종로구 청운동" autocomplete="off" maxlength="60" aria-describedby="neighborhood-error">
+            <p id="neighborhood-error" class="form-error" role="alert" hidden>동네 이름을 입력해 주세요.</p>
             <button type="submit">매칭 신청</button>
           </form>
           <div class="list-heading"><h3>대전 현황</h3><span id="task-count" aria-live="polite">0명</span></div>
@@ -53,9 +55,11 @@
       <aside class="side-panel record-panel" id="mypage" aria-labelledby="mypage-title">
         <div class="side-heading"><span class="tiny-label">나의 기록</span><h2 id="mypage-title">마이페이지</h2></div>
         <div class="record-emblem" aria-hidden="true">武</div>
-        <h3>매칭 현황</h3>
-        <p>상대와 연결되면 대전 현황에 표시됩니다. 만남을 마친 뒤 완료 표시를 누르세요.</p>
-        <div class="record-foot">승부는 준비된 자의 것</div>
+        <h3>대결 전적</h3>
+        <label for="record-player" hidden>참가자</label>
+        <select id="record-player" hidden></select>
+        <p id="record-summary" aria-live="polite">아직 확정된 대결이 없소.</p>
+        <ol id="record-history" aria-label="대결 기록"></ol>
       </aside>
     </main>
 
@@ -64,5 +68,18 @@
       <a href="#mypage"><span aria-hidden="true">▤</span><strong>마이페이지</strong></a>
     </nav>
   </div>
+
+  <dialog id="result-dialog" class="match-board result-dialog" aria-labelledby="result-title">
+    <form id="result-form">
+      <h2 id="result-title">대결 결과</h2>
+      <p id="result-player"></p>
+      <p id="result-error" class="form-error" role="alert" hidden></p>
+      <div class="result-actions">
+        <button type="submit" name="outcome" value="win">승리</button>
+        <button type="submit" name="outcome" value="loss">패배</button>
+        <button type="button" id="result-close">닫기</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>
