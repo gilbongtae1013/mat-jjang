@@ -148,4 +148,107 @@ $$;
 revoke all on function public.game_request(text, text, jsonb) from public, anon, authenticated;
 grant execute on function public.game_request(text, text, jsonb) to service_role;
 
+create extension if not exists pgcrypto with schema extensions;
+
+create table if not exists public.game_auth_limits (
+  bucket text not null,
+  window_start timestamptz not null,
+  attempts integer not null,
+  primary key (bucket, window_start)
+);
+alter table public.game_auth_limits enable row level security;
+revoke all on public.game_auth_limits from public, anon, authenticated;
+
+-- 공개 키로 호출해도 계정과 세션 테이블을 직접 읽을 수 없습니다.
+create or replace function public.game_authenticate(
+  mode text, player_name text, passphrase text, phone text, session_token text
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  account public.game_accounts%rowtype;
+  window_time timestamptz := date_trunc('minute', now());
+  attempt_count integer;
+  password_input text;
+  dummy_salt constant text := '$2a$10$abcdefghijklmnopqrstuu';
+begin
+  if mode is null or mode not in ('login', 'signup') or player_name is null or
+     char_length(player_name) not between 2 and 24 or passphrase is null or
+     char_length(passphrase) not between 10 and 128 or session_token is null or
+     session_token !~ '^[A-Za-z0-9_-]{43}$' then
+    return jsonb_build_object('status', 400, 'error', '별명과 비밀번호를 확인해 주세요.');
+  end if;
+  if mode = 'signup' and (phone is null or phone !~ '^000-[0-9]{4}-[0-9]{4}$') then
+    return jsonb_build_object('status', 400, 'error', '가상 전화번호를 확인해 주세요.');
+  end if;
+
+  -- 전체와 계정별 인증 횟수를 제한하고 이전 분의 기록을 정리합니다.
+  delete from public.game_auth_limits where window_start < window_time - interval '2 minutes';
+  insert into public.game_auth_limits values ('all', window_time, 1)
+    on conflict (bucket, window_start) do update set attempts = public.game_auth_limits.attempts + 1
+    returning attempts into attempt_count;
+  if attempt_count > 60 then
+    return jsonb_build_object('status', 429, 'error', '잠시 후 다시 시도해 주세요.');
+  end if;
+  insert into public.game_auth_limits values ('name:' || lower(player_name), window_time, 1)
+    on conflict (bucket, window_start) do update set attempts = public.game_auth_limits.attempts + 1
+    returning attempts into attempt_count;
+  if attempt_count > 6 then
+    return jsonb_build_object('status', 429, 'error', '잠시 후 다시 시도해 주세요.');
+  end if;
+
+  -- 긴 비밀번호도 bcrypt 입력 제한 때문에 잘리지 않도록 먼저 고정 길이로 바꿉니다.
+  password_input := encode(extensions.digest(convert_to(passphrase, 'UTF8'), 'sha256'), 'hex');
+  if mode = 'signup' then
+    insert into public.game_accounts(nickname, salt, password_hash, virtual_phone)
+    values (player_name, '', extensions.crypt(password_input, extensions.gen_salt('bf', 10)), phone)
+    on conflict (nickname) do nothing returning * into account;
+    if account.id is null then
+      return jsonb_build_object('status', 409, 'error', '이미 사용 중인 별명입니다.');
+    end if;
+  else
+    select * into account from public.game_accounts where nickname = player_name;
+    if extensions.crypt(password_input, coalesce(account.password_hash, dummy_salt))
+       is distinct from account.password_hash or account.id is null then
+      return jsonb_build_object('status', 401, 'error', '별명 또는 비밀번호를 확인해 주세요.');
+    end if;
+  end if;
+
+  delete from public.game_sessions where user_id = account.id and expires <= now();
+  insert into public.game_sessions(token, user_id, expires)
+    values (encode(extensions.digest(convert_to(session_token, 'UTF8'), 'sha256'), 'hex'),
+            account.id, now() + interval '12 hours');
+  return jsonb_build_object('user', account.nickname);
+end;
+$$;
+
+create or replace function public.game_public_request(
+  operation text, session_token text, input jsonb default '{}'::jsonb
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  if operation is null or operation not in ('state', 'logout', 'queue', 'cancel', 'result') then
+    return jsonb_build_object('status', 404, 'error', '요청을 찾을 수 없습니다.');
+  end if;
+  if session_token is null or session_token !~ '^[A-Za-z0-9_-]{43}$' then
+    if operation = 'state' then return jsonb_build_object('user', null); end if;
+    return jsonb_build_object('status', 401, 'error', '로그인해 주세요.');
+  end if;
+  if operation = 'queue' and (input->>'neighborhood' is null or
+      char_length(input->>'neighborhood') not between 1 and 60) then
+    return jsonb_build_object('status', 400, 'error', '동네 이름을 1~60자로 입력해 주세요.');
+  end if;
+  if operation = 'result' and (coalesce(input->>'id', '') !~ '^[0-9]+$' or
+      coalesce(input->>'result', '') not in ('win', 'loss')) then
+    return jsonb_build_object('status', 400, 'error', '대결과 결과를 다시 확인해 주세요.');
+  end if;
+  return public.game_request(operation,
+    encode(extensions.digest(convert_to(session_token, 'UTF8'), 'sha256'), 'hex'), input);
+end;
+$$;
+
+revoke all on function public.game_authenticate(text, text, text, text, text)
+  from public, anon, authenticated;
+revoke all on function public.game_public_request(text, text, jsonb)
+  from public, anon, authenticated;
+grant execute on function public.game_authenticate(text, text, text, text, text) to anon;
+grant execute on function public.game_public_request(text, text, jsonb) to anon;
+
 commit;

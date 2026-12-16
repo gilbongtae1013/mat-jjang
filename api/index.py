@@ -1,97 +1,60 @@
 """Vercel용 가상 대결 API. Supabase는 HTTPS로 호출합니다."""
 
-import hashlib
-import hmac
 import json
-import os
 import secrets
 from http.cookies import CookieError, SimpleCookie
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
-from server import ApiError, Handler, clean, format_virtual_phone, password_hash
+from server import ApiError, Handler, clean, format_virtual_phone
 
 
 SESSION_AGE = 43200
 ROUTES = {"state", "signup", "login", "logout", "queue", "cancel", "result"}
+# 이 키는 공개용입니다. 계정과 세션은 DB 함수가 검증합니다.
+SUPABASE_URL = "https://jkbcofuibnidzjccnmaq.supabase.co"
+SUPABASE_PUBLISHABLE_KEY = "sb_publishable_wTKhG0wHgG11UNB1BulY4Q_xoIMlfTA"
 
 
-def supabase(path, method="GET", data=None):
-    base = os.environ.get("SUPABASE_URL", "").rstrip("/")
-    key = os.environ.get("SUPABASE_SECRET_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
-    if not base.startswith("https://") or not key:
-        raise ApiError("서버의 데이터베이스 연결을 확인해 주세요.", 503)
-    headers = {"apikey": key, "Content-Type": "application/json", "Prefer": "return=representation"}
-    if not key.startswith("sb_secret_"):
-        headers["Authorization"] = "Bearer " + key
-    payload = json.dumps(data).encode() if data is not None else None
-    request = Request(base + "/rest/v1/" + path, data=payload, headers=headers, method=method)
+def supabase_rpc(name, data):
+    request = Request(
+        SUPABASE_URL + "/rest/v1/rpc/" + name,
+        data=json.dumps(data).encode(),
+        headers={"apikey": SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json"},
+        method="POST",
+    )
     try:
         with urlopen(request, timeout=8) as response:
-            raw = response.read()
-            return json.loads(raw) if raw else None
-    except HTTPError as error:
-        if error.code == 409:
-            raise ApiError("이미 사용 중인 별명입니다.", 409) from None
+            result = json.load(response)
+    except (HTTPError, URLError, TimeoutError, ValueError):
         raise ApiError("데이터베이스 연결을 확인해 주세요.", 503) from None
-    except (URLError, TimeoutError, ValueError):
-        raise ApiError("데이터베이스 연결을 확인해 주세요.", 503) from None
-
-
-def token_hash(token):
-    return hashlib.sha256(token.encode()).hexdigest() if token else ""
-
-
-def game_request(action, session_token, data=None):
-    result = supabase("rpc/game_request", "POST", {
-        "action": action, "session_token": token_hash(session_token), "data": data or {},
-    })
+    if not isinstance(result, dict):
+        raise ApiError("데이터베이스 응답을 확인해 주세요.", 503)
     if result.get("error"):
         raise ApiError(result["error"], result["status"])
     return result
 
 
-def start_session(user_id, old_token):
-    from datetime import datetime, timedelta, timezone
-
-    token = secrets.token_urlsafe(32)
-    if old_token:
-        supabase("game_sessions?token=eq." + token_hash(old_token), "DELETE")
-    now = datetime.now(timezone.utc)
-    # 만료된 세션을 정리하고 브라우저 쿠키에는 원본, DB에는 해시를 저장합니다.
-    supabase("game_sessions?expires=lte." + now.strftime("%Y-%m-%dT%H:%M:%SZ"), "DELETE")
-    supabase("game_sessions", "POST", {
-        "token": token_hash(token), "user_id": user_id,
-        "expires": (now + timedelta(seconds=SESSION_AGE)).isoformat(),
+def game_request(action, session_token, data=None):
+    return supabase_rpc("game_public_request", {
+        "operation": action, "session_token": session_token, "input": data or {},
     })
-    cookie = f"session={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_AGE}"
-    return game_request("state", token), cookie
 
 
-def authenticate(action, data, old_token):
-    from urllib.parse import urlencode
-
+def authenticate(action, data):
     name = clean(data.get("nickname"))
     password = data.get("password")
     if not 2 <= len(name) <= 24 or not isinstance(password, str) or not 10 <= len(password) <= 128:
         raise ApiError("별명은 2~24자, 비밀번호는 10~128자로 입력해 주세요.")
-    if action == "signup":
-        phone = format_virtual_phone(data.get("virtualPhone"))
-        salt = secrets.token_bytes(16)
-        account = supabase("game_accounts?select=id", "POST", {
-            "nickname": name, "salt": salt.hex(), "password_hash": password_hash(password, salt).hex(),
-            "virtual_phone": phone,
-        })[0]
-    else:
-        query = urlencode({"nickname": "eq." + name, "select": "id,salt,password_hash", "limit": "1"})
-        accounts = supabase("game_accounts?" + query)
-        account = accounts[0] if accounts else None
-        salt = bytes.fromhex(account["salt"]) if account else bytes(16)
-        digest = password_hash(password, salt).hex()
-        if not account or not hmac.compare_digest(account["password_hash"], digest):
-            raise ApiError("별명 또는 비밀번호를 확인해 주세요.", 401)
-    return start_session(account["id"], old_token)
+    phone = format_virtual_phone(data.get("virtualPhone")) if action == "signup" else None
+    token = secrets.token_urlsafe(32)
+    supabase_rpc("game_authenticate", {
+        "mode": action, "player_name": name, "passphrase": password,
+        "phone": phone, "session_token": token,
+    })
+    cookie = f"session={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_AGE}"
+    return game_request("state", token), cookie
 
 
 class handler(Handler):
@@ -121,7 +84,7 @@ class handler(Handler):
             cookie = SimpleCookie(self.headers.get("Cookie", "")).get("session")
             token = cookie.value if cookie else ""
             if action in {"signup", "login"}:
-                result, new_cookie = authenticate(action, data, token)
+                result, new_cookie = authenticate(action, data)
             else:
                 if action == "queue":
                     neighborhood = clean(data.get("neighborhood"))
